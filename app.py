@@ -28,6 +28,17 @@ class App(tk.Tk):
         self.title("ScoreFlow v0.3 | Warm Edition")
         self.geometry("1180x790"); self.minsize(1020,680)
         self.configure(bg=BG)
+        self.header_icon=None
+        try:
+            icon_path=Path(__file__).resolve().parent/"assets"/"scoreflow-icon.webp.b64"
+            icon_data=base64.b64decode(icon_path.read_text(encoding="ascii").strip(),validate=True)
+            with Image.open(io.BytesIO(icon_data)) as im:
+                icon=im.convert("RGBA")
+            self.window_icon=ImageTk.PhotoImage(icon)
+            self.iconphoto(True,self.window_icon)
+            self.header_icon=ImageTk.PhotoImage(icon.resize((68,68),Image.Resampling.LANCZOS))
+        except (OSError,ValueError,tk.TclError):
+            pass
         self.exam=core.default_exam(); self.exam["date"]=date.today().isoformat()
         self.roster={}; self.results=[]; self.work=None; self.busy=False
         self.events=queue.Queue()
@@ -84,8 +95,11 @@ class App(tk.Tk):
             canvas.create_image(0,0,image=self.bg_photo,anchor="nw")
         # A light header panel preserves contrast across the artwork.
         canvas.create_rectangle(34,18,min(w-34,585),98,fill="#fffaf4",outline=LINE)
-        canvas.create_text(52,37,text="ScoreFlow",font=("Segoe UI",26,"bold"),fill=NAVY,anchor="nw")
-        canvas.create_text(54,77,text="SMART GRADING  /  PRECISION EDITION",font=("Segoe UI",10,"bold"),fill=TEAL,anchor="w")
+        if self.header_icon is not None:
+            canvas.create_image(44,24,image=self.header_icon,anchor="nw")
+        title_x=124 if self.header_icon is not None else 52
+        canvas.create_text(title_x,37,text="ScoreFlow",font=("Segoe UI",26,"bold"),fill=NAVY,anchor="nw")
+        canvas.create_text(title_x+2,77,text="SMART GRADING  /  PRECISION EDITION",font=("Segoe UI",10,"bold"),fill=TEAL,anchor="w")
         canvas.create_text(w-38,34,text="LOCAL  •  OFFLINE",font=("Segoe UI",12,"bold"),fill=NAVY,anchor="ne")
         canvas.create_text(w-38,59,text="答案・成績はPC内で処理",font=("Yu Gothic UI",10),fill=NAVY,anchor="ne")
         canvas.create_text(w/2,h-15,text="ScoreFlow v0.3   |   ローカル採点アプリ",font=("Segoe UI",9),fill=NAVY)
