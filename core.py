@@ -34,7 +34,7 @@ def validate(exam, keys=False):
             raise ValueError(f"第{i}問：選択肢数または選択数が不正です。")
         if q["mode"] not in ("exact", "partial") or not all(math.isfinite(float(q[k])) and float(q[k]) >= 0 for k in ("points", "partial")):
             raise ValueError(f"第{i}問：配点が不正です。")
-        if keys and (len(set(q["key"])) != q["required"] or not set(q["key"]) <= set(labels(q["choices"]))):
+        if keys and (len(q["key"]) != q["required"] or len(set(q["key"])) != q["required"] or not set(q["key"]) <= set(labels(q["choices"]))):
             raise ValueError(f"第{i}問：模範解答を設定してください。")
 
 
@@ -114,7 +114,7 @@ def make_sheet(exam, path, answer_key=False, student=None):
             bubble(p,b,student is not None and len(student)==5 and str(j)==student[i])
     p.draw_rect(fitz.Rect(*l["name"]),color=(0,0,0),width=.6)
     txt(p,264,106,"氏名",7)
-    txt(p,28,163,"濃く塗りつぶしてください。数字は各行1つ。複数選択は指定数まで。",7.5)
+    txt(p,28,163,"濃く塗りつぶしてください。数字は各行1つ。括弧内は選択する数。",7.5)
     if answer_key:
         txt(p,264,126,"模範解答",11)
     x,y = l["code"]
@@ -122,7 +122,7 @@ def make_sheet(exam, path, answer_key=False, student=None):
         if bit:
             p.draw_rect(fitz.Rect(x+j*5,y,x+j*5+4,y+5),color=(0,0,0),fill=(0,0,0),width=0)
     for i,(q,a) in enumerate(zip(exam["questions"],l["questions"])):
-        txt(p,a["x"],a["y"]+3,str(i+1)+(" *" if q["required"]>1 else ""),8)
+        txt(p,a["x"],a["y"]+3,str(i+1)+(f"({q['required']})" if q["required"]>1 else ""),6.5)
         for j,b in enumerate(a["bubbles"]):
             bubble(p,b,answer_key and str(j+1) in q["key"])
             # Digit above the bubble; omit on tightly packed rows only if needed.
@@ -213,6 +213,8 @@ def recognize(img,exam,roster=None):
         if len(marks)!=1 or uncertain:
             flags.append(f"番号欄 {i+1}")
     student="".join(ident)
+    if student[0]=="0" or student[-2:]=="00":
+        flags.append("学年・出席番号の範囲")
     answers=[]
     for i,(q,a) in enumerate(zip(exam["questions"],l["questions"])):
         marks,uncertain=read_marks(img,a["bubbles"])
