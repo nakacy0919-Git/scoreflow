@@ -37,6 +37,10 @@ jobs:
           node --check dist/app.mjs
           node --check dist/omr.mjs
           touch dist/.nojekyll
+          # A distinct, stable app entry bypasses any cached README at the project root.
+          mkdir -p dist/app
+          cp dist/index.html dist/style.css dist/app.mjs dist/omr.mjs dist/background.webp dist/icon.webp dist/app/
+          cp -r dist/vendor dist/app/vendor
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
@@ -53,3 +57,17 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify public application entry
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -eu
+          for attempt in $(seq 1 12); do
+            if curl -fsSL --max-time 15 -H 'Cache-Control: no-cache' "${SITE%/}/app/index.html?v=${GITHUB_SHA}" -o /tmp/scoreflow.html && grep -q 'id="setup"' /tmp/scoreflow.html && grep -q 'id="scan"' /tmp/scoreflow.html && curl -fsSL --max-time 15 "${SITE%/}/app/app.mjs?v=${GITHUB_SHA}" -o /tmp/scoreflow.mjs && grep -q 'renderQuestions' /tmp/scoreflow.mjs && curl -fsSL --max-time 15 "${SITE%/}/app/vendor/pdf.mjs" -o /tmp/pdf.mjs && grep -q 'getDocument' /tmp/pdf.mjs; then
+              echo "Verified app: ${SITE%/}/app/index.html"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Public app files not verified; inspect Pages source and cache.' >&2
+          exit 1
