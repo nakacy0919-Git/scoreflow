@@ -8,7 +8,7 @@ on:
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 concurrency:
@@ -44,6 +44,22 @@ jobs:
           cp -r dist/vendor dist/app/vendor
           cp -r dist/app dist/launch
           cp dist/build-id.txt dist/launch/build-id.txt
+      - name: Keep branch publishing compatible with legacy Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/index.html dist/style.css dist/app.mjs dist/omr.mjs dist/background.webp dist/icon.webp .
+          mkdir -p vendor
+          cp -r dist/vendor/. vendor/
+          touch .nojekyll
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add index.html style.css app.mjs omr.mjs background.webp icon.webp vendor .nojekyll
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish complete ScoreFlow web app to Pages branch'
+            git push origin HEAD:main
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" || true
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
