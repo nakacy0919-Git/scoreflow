@@ -73,11 +73,6 @@ jobs:
       - uses: actions/configure-pages@v5
         with:
           enablement: true
-      - name: Switch Pages to Actions publishing
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --method PUT "repos/$GITHUB_REPOSITORY/pages" -f build_type=workflow || echo 'Pages source switch requires administrator; checking current source'
       - name: Check Pages publishing source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,15 +111,31 @@ jobs:
             try{
               const page=await browser.newPage({viewport:{width:1180,height:820}});
               page.on('pageerror',e=>console.error('Page error:',e.message));
-              const url=process.env.SITE.replace(/\/$/,'')+'/launch/index.html';
+              const url=process.env.SITE.replace(/\/$/,'')+'/';
               const response=await page.goto(url,{waitUntil:'networkidle'});
               if(!response||response.status()!==200)throw Error('HTTP '+response?.status());
               await page.locator('#questions tr').nth(99).waitFor();
               await page.locator('#preview').click();
               await page.locator('#modal canvas').waitFor({state:'visible'});
               await page.locator('#close').click();
+              await page.locator('#keys').click();
+              await page.locator('#modal textarea').fill(Array(100).fill('1').join('\n'));
+              await page.getByRole('button',{name:'登録',exact:true}).click();
+              const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#keypdf').click()]);
+              const sample=await download.path();
               await page.locator('[data-tab="scan"]').click();
               await page.locator('#scan').waitFor({state:'visible'});
+              await page.locator('#files').setInputFiles(sample);
+              await page.locator('#start').click();
+              await page.locator('#results tr').first().waitFor({timeout:60000});
+              const score=await page.locator('#results tr td').nth(3).innerText();
+              if(score!=='100')throw Error('Sample mark recognition score: '+score+' / '+await page.locator('#results').innerText());
+              await page.getByRole('button',{name:'確認',exact:true}).click();
+              await page.locator('#modalBody input').first().fill('10101');
+              await page.getByRole('button',{name:'確認・採点確定'}).click();
+              const [zip]=await Promise.all([page.waitForEvent('download'),page.locator('#export').click()]);
+              if(!zip.suggestedFilename().endsWith('.zip'))throw Error('ZIP export failed');
+              console.log('100-question PDF grading and ZIP export passed');
               console.log('Browser verified: '+url);
               await page.screenshot({path:'scoreflow-smoke.png'});
             }finally{await browser.close()}
