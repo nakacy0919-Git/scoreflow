@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,11 +8,20 @@ from pathlib import Path
 import cv2
 import fitz
 import numpy as np
+from PIL import Image
 import core
 import precision
 
 
 class CoreTests(unittest.TestCase):
+    def test_bundled_background(self):
+        path=Path(__file__).resolve().parent/"assets"/"scoreflow-background.webp.b64"
+        data=base64.b64decode(path.read_text(encoding="ascii").strip(),validate=True)
+        self.assertEqual(hashlib.sha1(b"blob "+str(len(data)).encode()+b"\x00"+data).hexdigest(),"689a761a05c592ebc66a17a3ddb6aa3035da381b")
+        with Image.open(io.BytesIO(data)) as im:
+            self.assertEqual(im.size,(840,473))
+            im.load()
+
     def test_partial(self):
         q={"key":["2","4"],"required":2,"points":4,"mode":"exact","partial":2}
         self.assertEqual(core.grade_question(q,["4","2"]),4)
