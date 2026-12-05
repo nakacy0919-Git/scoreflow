@@ -1,4 +1,6 @@
 """ScoreFlow desktop prototype. All student files remain local."""
+import base64
+import io
 import csv
 import json
 import queue
@@ -12,18 +14,19 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 
 import cv2
 import fitz
-from PIL import Image, ImageTk
+from PIL import Image, ImageTk, ImageOps
 import core
 
-BG="#edf3f8"; NAVY="#18334c"; TEAL="#147d78"; WHITE="#ffffff"
+BG="#fffaf4"; NAVY="#253e48"; TEAL="#217f75"; WHITE="#ffffff"
+PEACH="#ffe6d5"; LINE="#ead8c9"; MUTED="#526c70"
 FONT=("Yu Gothic UI",11)
 
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("ScoreFlow v0.2 | Precision Edition")
-        self.geometry("1180x790"); self.minsize(940,650)
+        self.title("ScoreFlow v0.3 | Warm Edition")
+        self.geometry("1180x790"); self.minsize(1020,680)
         self.configure(bg=BG)
         self.exam=core.default_exam(); self.exam["date"]=date.today().isoformat()
         self.roster={}; self.results=[]; self.work=None; self.busy=False
@@ -31,22 +34,61 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW",self.close)
         style=ttk.Style(self); style.theme_use("clam")
         style.configure(".",font=FONT,background=BG,foreground=NAVY)
-        style.configure("TButton",padding=(12,8))
+        style.configure("TButton",padding=(12,8),background="#f3eee7",bordercolor=LINE,font=("Yu Gothic UI",10,"bold"))
+        style.map("TButton",background=[("active","#ffe5ce"),("pressed","#f1d4bd")])
+        style.configure("TFrame",background=BG)
+        style.configure("TLabel",background=BG)
+        style.configure("TEntry",fieldbackground=WHITE,padding=5)
+        style.configure("TCombobox",fieldbackground=WHITE,padding=5)
+        style.configure("TNotebook",background=BG,borderwidth=1,bordercolor=LINE)
+        style.configure("Horizontal.TProgressbar",background=TEAL,troughcolor="#f2e8da",bordercolor=LINE)
         style.configure("Accent.TButton",background=TEAL,foreground=WHITE)
         style.map("Accent.TButton",background=[("active","#126b68"),("disabled","#aab9c4")])
-        style.configure("Treeview",rowheight=30,background=WHITE,fieldbackground=WHITE)
-        style.configure("Treeview.Heading",font=("Yu Gothic UI",10,"bold"),padding=5)
-        style.configure("TNotebook.Tab",padding=(22,10))
-        head=tk.Frame(self,bg=NAVY); head.pack(fill="x")
-        tk.Label(head,text="ScoreFlow",font=("Segoe UI",25,"bold"),bg=NAVY,fg=WHITE).pack(side="left",padx=24,pady=13)
-        tk.Label(head,text="LOCAL  /  SMART GRADING",font=("Segoe UI",11),bg=NAVY,fg="#b8d9e4").pack(side="left")
-        tk.Label(head,text="オフライン・ローカル保存",font=FONT,bg=NAVY,fg=WHITE).pack(side="right",padx=24)
-        self.tabs=ttk.Notebook(self); self.tabs.pack(fill="both",expand=True,padx=20,pady=14)
+        style.configure("Treeview",rowheight=32,background=WHITE,fieldbackground=WHITE,bordercolor=LINE)
+        style.map("Treeview",background=[("selected","#d2ede7")],foreground=[("selected",NAVY)])
+        style.configure("Treeview.Heading",font=("Yu Gothic UI",10,"bold"),padding=7,background="#f8e8d8",foreground=NAVY)
+        style.configure("TNotebook.Tab",padding=(24,10),font=("Yu Gothic UI",11,"bold"),background="#f4e5d7")
+        style.map("TNotebook.Tab",background=[("selected",BG),("active",PEACH)],foreground=[("selected",TEAL)])
+        # The approved art is bundled, never fetched at runtime.
+        self.backdrop=tk.Canvas(self,bg=BG,highlightthickness=0,bd=0)
+        self.backdrop.place(x=0,y=0,relwidth=1,relheight=1)
+        self.bg_source=None;self.bg_photo=None;self.bg_job=None
+        try:
+            path=Path(__file__).resolve().parent/"assets"/"scoreflow-background.webp.b64"
+            raw=base64.b64decode(path.read_text(encoding="ascii").strip(),validate=True)
+            with Image.open(io.BytesIO(raw)) as im:
+                self.bg_source=im.convert("RGB")
+        except (OSError,ValueError):
+            # Keep the application usable even if the asset is missing.
+            pass
+        self.backdrop.bind("<Configure>",self.schedule_background)
+        self.tabs=ttk.Notebook(self)
+        self.tabs.pack(fill="both",expand=True,padx=34,pady=(114,32))
         self.setup=ttk.Frame(self.tabs,padding=14); self.batch=ttk.Frame(self.tabs,padding=14)
         self.tabs.add(self.setup,text="01  試験・模範解答")
         self.tabs.add(self.batch,text="02  一括採点・PDF出力")
         self.build_setup(); self.build_batch(); self.refresh_questions()
         self.after(100,self.poll)
+
+    def schedule_background(self,event=None):
+        if self.bg_job is not None:self.after_cancel(self.bg_job)
+        self.bg_job=self.after(45,self.paint_background)
+
+    def paint_background(self):
+        self.bg_job=None
+        canvas=self.backdrop;w=max(1,canvas.winfo_width());h=max(1,canvas.winfo_height())
+        canvas.delete("all")
+        if self.bg_source is not None:
+            image=ImageOps.fit(self.bg_source,(w,h),Image.Resampling.LANCZOS)
+            self.bg_photo=ImageTk.PhotoImage(image)
+            canvas.create_image(0,0,image=self.bg_photo,anchor="nw")
+        # A light header panel preserves contrast across the artwork.
+        canvas.create_rectangle(34,18,min(w-34,585),98,fill="#fffaf4",outline=LINE)
+        canvas.create_text(52,37,text="ScoreFlow",font=("Segoe UI",26,"bold"),fill=NAVY,anchor="nw")
+        canvas.create_text(54,77,text="SMART GRADING  /  PRECISION EDITION",font=("Segoe UI",10,"bold"),fill=TEAL,anchor="w")
+        canvas.create_text(w-38,34,text="LOCAL  •  OFFLINE",font=("Segoe UI",12,"bold"),fill=NAVY,anchor="ne")
+        canvas.create_text(w-38,59,text="答案・成績はPC内で処理",font=("Yu Gothic UI",10),fill=NAVY,anchor="ne")
+        canvas.create_text(w/2,h-15,text="ScoreFlow v0.3   |   ローカル採点アプリ",font=("Segoe UI",9),fill=NAVY)
 
     def close(self):
         if self.busy:
@@ -91,6 +133,7 @@ class App(tk.Tk):
         self.total_label=ttk.Label(bottom,text="",font=("Yu Gothic UI",13,"bold")); self.total_label.pack(side="left")
         self.button(bottom,"白紙マークシート PDF",lambda:self.sheet(False),True,side="right",padx=5)
         self.button(bottom,"模範解答 PDF",lambda:self.sheet(True),side="right",padx=5)
+        self.button(bottom,"用紙プレビュー",self.preview_sheet,side="right",padx=5)
 
     def sync(self,keys=False):
         for k,v in self.meta.items(): self.exam[k]=v.get().strip()
@@ -221,6 +264,23 @@ class App(tk.Tk):
             self.exam=x;self.refresh_questions()
         except Exception as e:messagebox.showerror("読込エラー",str(e))
 
+    def preview_sheet(self):
+        try:
+            self.sync()
+            with tempfile.TemporaryDirectory(prefix="scoreflow-preview-") as tmp:
+                path=Path(tmp)/"preview.pdf"
+                core.make_sheet(self.exam,path)
+                with fitz.open(path) as doc:
+                    pix=doc[0].get_pixmap(matrix=fitz.Matrix(1.2,1.2),alpha=False)
+                    im=Image.frombytes("RGB",(pix.width,pix.height),pix.samples)
+            win,f=self.dialog("印刷用マークシート プレビュー")
+            sw,sh=self.winfo_screenwidth(),self.winfo_screenheight()
+            im.thumbnail((max(300,sw-120),max(300,sh-190)),Image.Resampling.LANCZOS)
+            photo=ImageTk.PhotoImage(im)
+            label=ttk.Label(f,image=photo);label.image=photo;label.pack()
+            self.button(f,"閉じる",win.destroy,True,fill="x",pady=(8,0))
+        except Exception as e:messagebox.showerror("プレビューエラー",str(e))
+
     def sheet(self,key):
         try:
             self.sync(key);p=filedialog.asksaveasfilename(defaultextension=".pdf",initialfile="answer-key.pdf" if key else "answer-sheet.pdf",filetypes=[("PDF","*.pdf")])
@@ -233,6 +293,7 @@ class App(tk.Tk):
         self.button(top,"答案PDFを一括採点",self.start_batch,True,side="left",padx=8)
         self.button(top,"個別PDFを出力",self.export,True,side="right")
         self.button(top,"答案を確認・修正",self.review,side="right",padx=8)
+        self.button(top,"次の要確認",self.next_review,side="right")
         self.status=ttk.Label(self.batch,text="試験設定と模範解答を登録してください。")
         self.status.pack(anchor="w",pady=(12,4))
         self.progress=ttk.Progressbar(self.batch,mode="determinate");self.progress.pack(fill="x",pady=(0,10))
@@ -332,6 +393,17 @@ class App(tk.Tk):
     def summary(self):
         n=len(self.results);ok=sum(r["approved"] for r in self.results)
         self.status.config(text=f"{n}ページ  |  確認済み {ok}  |  要確認 {n-ok}")
+
+    def next_review(self):
+        if self.busy:return
+        pending=[i for i,r in enumerate(self.results) if not r["approved"]]
+        if not pending:
+            messagebox.showinfo("確認状況","要確認の答案はありません。");return
+        selected=self.rtree.selection()
+        current=int(selected[0]) if selected else -1
+        index=next((i for i in pending if i>current),pending[0])
+        self.rtree.selection_set(str(index));self.rtree.focus(str(index));self.rtree.see(str(index))
+        self.review()
 
     def review(self):
         if self.busy:return
