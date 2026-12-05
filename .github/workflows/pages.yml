@@ -37,10 +37,13 @@ jobs:
           node --check dist/app.mjs
           node --check dist/omr.mjs
           touch dist/.nojekyll
+          printf '%s' "$GITHUB_SHA" > dist/build-id.txt
           # A distinct, stable app entry bypasses any cached README at the project root.
           mkdir -p dist/app
           cp dist/index.html dist/style.css dist/app.mjs dist/omr.mjs dist/background.webp dist/icon.webp dist/app/
           cp -r dist/vendor dist/app/vendor
+          cp -r dist/app dist/launch
+          cp dist/build-id.txt dist/launch/build-id.txt
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
@@ -54,20 +57,62 @@ jobs:
       - uses: actions/configure-pages@v5
         with:
           enablement: true
+      - name: Check Pages publishing source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pages" --jq '{html_url,build_type,source,status}'
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
-      - name: Verify public application entry
+      - name: Verify exact public URLs
         env:
           SITE: ${{ steps.deployment.outputs.page_url }}
         run: |
           set -eu
           for attempt in $(seq 1 12); do
-            if curl -fsSL --max-time 15 -H 'Cache-Control: no-cache' "${SITE%/}/app/index.html?v=${GITHUB_SHA}" -o /tmp/scoreflow.html && grep -q 'id="setup"' /tmp/scoreflow.html && grep -q 'id="scan"' /tmp/scoreflow.html && curl -fsSL --max-time 15 "${SITE%/}/app/app.mjs?v=${GITHUB_SHA}" -o /tmp/scoreflow.mjs && grep -q 'renderQuestions' /tmp/scoreflow.mjs && curl -fsSL --max-time 15 "${SITE%/}/app/vendor/pdf.mjs" -o /tmp/pdf.mjs && grep -q 'getDocument' /tmp/pdf.mjs; then
-              echo "Verified app: ${SITE%/}/app/index.html"
-              exit 0
+            if curl -fsSL --max-time 15 "${SITE%/}/launch/build-id.txt" | grep -Fxq "$GITHUB_SHA" && curl -fsSL --max-time 15 "${SITE%/}/launch/index.html" -o /tmp/scoreflow.html && grep -q 'id="setup"' /tmp/scoreflow.html && curl -fsSL --max-time 15 "${SITE%/}/index.html" -o /tmp/root.html && grep -q 'id="setup"' /tmp/root.html && curl -fsSL --max-time 15 "${SITE%/}/launch/vendor/pdf.mjs" -o /tmp/pdf.mjs && grep -q 'getDocument' /tmp/pdf.mjs; then
+              echo "Verified app (no query): ${SITE%/}/launch/index.html"
+              break
             fi
+            if [ "$attempt" = 12 ]; then exit 1; fi
             sleep 5
           done
-          echo 'Public app files not verified; inspect Pages source and cache.' >&2
-          exit 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser smoke test on live site
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          cd "$RUNNER_TEMP"
+          npm install --no-save playwright@1.51.1
+          npx playwright install --with-deps chromium
+          cat > scoreflow-smoke.cjs <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            try{
+              const page=await browser.newPage({viewport:{width:1180,height:820}});
+              page.on('pageerror',e=>console.error('Page error:',e.message));
+              const url=process.env.SITE.replace(/\/$/,'')+'/launch/index.html';
+              const response=await page.goto(url,{waitUntil:'networkidle'});
+              if(!response||response.status()!==200)throw Error('HTTP '+response?.status());
+              await page.locator('#questions tr').nth(99).waitFor();
+              await page.locator('#preview').click();
+              await page.locator('#modal canvas').waitFor({state:'visible'});
+              await page.locator('#close').click();
+              await page.locator('[data-tab="scan"]').click();
+              await page.locator('#scan').waitFor({state:'visible'});
+              console.log('Browser verified: '+url);
+              await page.screenshot({path:'scoreflow-smoke.png'});
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node scoreflow-smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scoreflow-browser-check
+          path: ${{ runner.temp }}/scoreflow-smoke.png
+          if-no-files-found: ignore
