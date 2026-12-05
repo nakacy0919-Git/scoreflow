@@ -1,6 +1,6 @@
 import * as pdfjs from "./vendor/pdf.mjs";
 import {PDFDocument} from "./vendor/pdf-lib.esm.min.js";
-import JSZip from "./vendor/jszip.min.js";
+const JSZip=globalThis.JSZip;
 import * as omr from "./omr.mjs";
 pdfjs.GlobalWorkerOptions.workerSrc=new URL("./vendor/pdf.worker.mjs",import.meta.url).href;
 const $=id=>document.getElementById(id),clone=x=>JSON.parse(JSON.stringify(x)),el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
@@ -42,7 +42,7 @@ action("preview",async()=>{const c=await omr.sheet(exam());const b=dialog("印�
 for(const [id,key] of [["blank",false],["keypdf",true]])action(id,async()=>{const e=exam(),c=await omr.sheet(e,key);download(new Blob([await pdfCanvas(c,omr.layout(e))],{type:"application/pdf"}),key?"模範解答.pdf":"マークシート.pdf")});
 function csvRows(s){let rows=[],row=[],v="",quoted=false;for(let i=0;i<s.length;i++){const c=s[i];if(c==='"'){if(quoted&&s[i+1]==='"'){v+='"';i++}else quoted=!quoted}else if(!quoted&&c===","){row.push(v);v=""}else if(!quoted&&c==="\n"){row.push(v.replace(/\r$/,""));rows.push(row);row=[];v=""}else v+=c}if(quoted)throw Error("CSVの引用符が閉じていません");if(v||row.length){row.push(v.replace(/\r$/,""));rows.push(row)}return rows}
 async function getRoster(){const f=$("roster").files[0];if(!f)return Object.create(null);const rows=csvRows((await f.text()).replace(/^\ufeff/,"")),header=rows.shift()||[],idx=["grade","class","number","name"].map(x=>header.indexOf(x));if(idx.some(i=>i<0))throw Error("名簿CSVの列名を確認");const r=Object.create(null);for(const row of rows){if(row.every(x=>!x.trim()))continue;const [g,c,n]=idx.slice(0,3).map(i=>Number(row[i]));if(!Number.isInteger(g)||g<1||g>9||!Number.isInteger(c)||c<0||c>99||!Number.isInteger(n)||n<1||n>99)throw Error("名簿の番号が範囲外");const sid=""+g+String(c).padStart(2,"0")+String(n).padStart(2,"0");if(Object.hasOwn(r,sid))throw Error("名簿の番号重複");r[sid]=row[idx[3]]||""}return r}
-function duplicates(){const ids=new Map();results.forEach(r=>{if(r.error||!r.id.includes("?")){if(!ids.has(r.id))ids.set(r.id,[]);ids.get(r.id).push(r)}});for(const a of ids.values())if(a.length>1)for(const r of a){if(r.error)continue;if(!r.flags.includes("番号重複"))r.flags.push("番号重複");r.approved=false}}
+function duplicates(){const ids=new Map();results.forEach(r=>{if(!r.error&&/^[1-9]\d{4}$/.test(r.id)){if(!ids.has(r.id))ids.set(r.id,[]);ids.get(r.id).push(r)}});for(const a of ids.values())if(a.length>1)for(const r of a){if(r.error)continue;if(!r.flags.includes("番号重複"))r.flags.push("番号重複");r.approved=false}}
 function renderResults(){const b=$("results");b.replaceChildren();results.forEach((r,i)=>{const tr=el("tr"),total=r.error?"—":omr.totals(batchExam,r.answers).total;for(const t of [r.page,r.id,r.name,total,r.approved?"確認済み":r.flags.join(" / ")])tr.append(el("td",t));tr.children[4].className=r.approved?"good":"warning";const td=el("td");td.append(button(r.error?"詳細":"確認",()=>review(i)));tr.append(td);b.append(tr)});const ok=results.filter(r=>r.approved).length;$("status").textContent=results.length+"ページ · 確認済み "+ok+" · 要確認 "+(results.length-ok)}
 const yieldUI=()=>new Promise(r=>setTimeout(r,0));
 action("start",async()=>{
