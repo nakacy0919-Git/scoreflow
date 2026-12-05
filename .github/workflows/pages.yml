@@ -1,0 +1,55 @@
+name: ScoreFlow GitHub Pages
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - 'assets/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: scoreflow-pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build static site with local dependencies
+        run: |
+          npm install --prefix "${RUNNER_TEMP}/scoreflow-deps" --no-save --ignore-scripts pdfjs-dist@4.10.38 pdf-lib@1.17.1 jszip@3.10.1
+          mkdir -p dist/vendor
+          cp web/index.html web/style.css web/app.mjs web/omr.mjs dist/
+          DEPS="${RUNNER_TEMP}/scoreflow-deps/node_modules"
+          cp "$DEPS/pdfjs-dist/build/pdf.mjs" "$DEPS/pdfjs-dist/build/pdf.worker.mjs" dist/vendor/
+          cp "$DEPS/pdf-lib/dist/pdf-lib.esm.min.js" dist/vendor/
+          cp "$DEPS/jszip/dist/jszip.min.js" dist/vendor/
+          cp -r "$DEPS/pdfjs-dist/cmaps" "$DEPS/pdfjs-dist/standard_fonts" dist/vendor/
+          base64 -d assets/scoreflow-background.webp.b64 > dist/background.webp
+          base64 -d assets/scoreflow-icon.webp.b64 > dist/icon.webp
+          node --check dist/app.mjs
+          node --check dist/omr.mjs
+          touch dist/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
