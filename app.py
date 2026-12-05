@@ -22,7 +22,7 @@ FONT=("Yu Gothic UI",11)
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("ScoreFlow | マークシート採点")
+        self.title("ScoreFlow v0.2 | Precision Edition")
         self.geometry("1180x790"); self.minsize(940,650)
         self.configure(bg=BG)
         self.exam=core.default_exam(); self.exam["date"]=date.today().isoformat()
@@ -357,6 +357,65 @@ class App(tk.Tk):
         t=tk.Text(right,height=17,width=32,font=FONT);t.pack(fill="both",expand=True)
         t.insert("1.0","\n".join(",".join(x) for x in r["answers"]))
         ttk.Label(right,text="要確認: "+", ".join(r["flags"]),wraplength=420).pack(anchor="w",pady=5)
+        if r.get("reviews"):
+            def inspect_marks():
+                popup=tk.Toplevel(win);popup.title("要確認マーク 拡大表示")
+                popup.transient(win);popup.geometry("780x460")
+                panel=ttk.Frame(popup,padding=12);panel.pack(fill="both",expand=True)
+                index=tk.IntVar(value=0)
+                heading=ttk.Label(panel,text="",font=("Yu Gothic UI",13,"bold"));heading.pack(anchor="w")
+                image_label=ttk.Label(panel);image_label.pack(pady=10)
+                detail=ttk.Label(panel,text="",wraplength=740,justify="left");detail.pack(anchor="w")
+                answer=ttk.Entry(panel,width=30);answer.pack(anchor="w",pady=8)
+                ttk.Label(panel,text="確定する数字をカンマ区切りで入力（未回答は空欄）").pack(anchor="w")
+                lay=core.layout(self.batch_exam)
+                def show():
+                    review=r["reviews"][index.get()]
+                    is_id=review["kind"]=="id";j=review["index"]
+                    bubbles=lay["ids"][j] if is_id else lay["questions"][j]["bubbles"]
+                    heading.config(text=f"{index.get()+1}/{len(r['reviews'])}  "+(f"番号欄 {j+1}" if is_id else f"第{j+1}問"))
+                    s=core.DPI/72
+                    x0=min(b[0]-b[2] for b in bubbles)-4
+                    x1=max(b[0]+b[2] for b in bubbles)+4
+                    y=bubbles[0][1]
+                    with Image.open(r["image"]) as src:
+                        crop=src.crop(tuple(round(v*s) for v in (x0,y-9,x1,y+8)))
+                    crop=crop.resize((min(720,crop.width*2),max(55,crop.height*2)),Image.Resampling.NEAREST)
+                    ph=ImageTk.PhotoImage(crop);image_label.config(image=ph);image_label.image=ph
+                    lines=[]
+                    for k,e in enumerate(review["evidence"]):
+                        if e["state"]!="blank":
+                            lines.append(f"{k if is_id else k+1}: {e['reason']} / 面積 {e.get('coverage',0)*100:.0f}% / 濃度 {e.get('mean',0)*100:.0f}%")
+                    detail.config(text="\n".join(lines) or "明瞭なマークがありません")
+                    answer.delete(0,"end")
+                    if is_id:
+                        val=ident.get()
+                        answer.insert(0,val[j] if len(val)==5 and val[j].isdigit() else "")
+                    else:
+                        answer.insert(0,t.get(f"{j+1}.0",f"{j+1}.end"))
+                def apply():
+                    review=r["reviews"][index.get()];j=review["index"];val=answer.get().strip()
+                    if review["kind"]=="id":
+                        if not re.fullmatch(r"[0-9]",val):
+                            messagebox.showerror("入力","番号欄は数字1つを入力してください",parent=popup);return
+                        old=list(ident.get().ljust(5,"?")[:5]);old[j]=val;ident.set("".join(old));lookup()
+                    else:
+                        marks=[x for x in re.split(r"[,、\s]+",val) if x]
+                        q=self.batch_exam["questions"][j]
+                        if len(set(marks))!=len(marks) or not set(marks)<=set(core.labels(q["choices"])):
+                            messagebox.showerror("入力","選択肢番号を確認してください",parent=popup);return
+                        t.delete(f"{j+1}.0",f"{j+1}.end");t.insert(f"{j+1}.0",",".join(marks))
+                    if index.get()+1<len(r["reviews"]):
+                        index.set(index.get()+1);show()
+                    else:popup.destroy()
+                nav=ttk.Frame(panel);nav.pack(fill="x",pady=10)
+                self.button(nav,"前へ",lambda:(index.set(max(0,index.get()-1)),show()),side="left")
+                self.button(nav,"次へ",lambda:(index.set(min(len(r["reviews"])-1,index.get()+1)),show()),side="left",padx=4)
+                self.button(nav,"修正を反映・次へ",apply,True,side="right")
+                popup.grab_set()
+                popup.bind("<Destroy>",lambda e:win.grab_set() if e.widget==popup and win.winfo_exists() else None)
+                show()
+            self.button(right,"要確認マークを拡大して確認",inspect_marks,True,fill="x",pady=4)
         def approve():
             try:
                 sid=ident.get().strip()
@@ -369,7 +428,7 @@ class App(tk.Tk):
                     a=[x for x in re.split(r"[,、\s]+",line.strip()) if x]
                     if len(set(a))!=len(a) or not set(a)<=set(core.labels(q["choices"])):raise ValueError("選択肢番号が不正です")
                     answers.append(a)
-                r.update(id=sid,name=name.get().strip() or self.roster.get(sid,""),answers=answers,flags=[],approved=True)
+                r.update(id=sid,name=name.get().strip() or self.roster.get(sid,""),answers=answers,flags=[],reviews=[],approved=True)
                 self.update_row(i);self.summary();win.destroy()
             except Exception as e:messagebox.showerror("確認エラー",str(e),parent=win)
         self.button(right,"確認・採点を確定",approve,True,fill="x",pady=7)
