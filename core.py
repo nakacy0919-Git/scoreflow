@@ -8,10 +8,13 @@ from pathlib import Path
 import cv2
 import fitz
 import numpy as np
+import precision
+
+DPI = precision.DPI
 
 
 def default_exam():
-    return {"date": "", "subject": "英語", "title": "定期考査", "orientation": "portrait",
+    return {"layout_version": 2, "date": "", "subject": "英語", "title": "定期考査", "orientation": "portrait",
             "shape": "circle", "questions": [
                 {"section": "大問1", "choices": 4, "required": 1, "key": [],
                  "points": 1, "mode": "exact", "partial": 0.5} for _ in range(100)]}
@@ -51,6 +54,8 @@ def grade_question(q, selected):
 def fingerprint(exam):
     obj = [exam["date"], exam["subject"], exam["title"], exam["orientation"], exam["shape"],
            [[q["section"], q["choices"], q["required"]] for q in exam["questions"]]]
+    if exam.get("layout_version",1) >= 2:
+        obj.append(exam["layout_version"])
     digest = hashlib.sha256(json.dumps(obj, ensure_ascii=False).encode()).digest()
     return [(b >> k) & 1 for b in digest[:3] for k in range(7, -1, -1)]
 
@@ -78,7 +83,10 @@ def layout(exam):
                           "row_h":row_h})
     bw = (w-56)/(len(sections)+1)
     boxes = [(28+i*bw, 58, 28+(i+1)*bw-3, 82) for i in range(len(sections)+1)]
-    return {"w":w,"h":h,"markers":markers,"ids":ids,"questions":questions,
+    v2=exam.get("layout_version",1)>=2
+    side_marks=[(x,float(y)) for y in np.linspace(173,h-43,6) for x in (14,w-14)] if v2 else []
+    calibration=[(269,148),(284,148)] if v2 else []
+    return {"side_marks":side_marks,"calibration":calibration,"w":w,"h":h,"markers":markers,"ids":ids,"questions":questions,
             "sections":sections,"boxes":boxes,"name":(260,97,w-28,132),
             "code":(w-28-24*5,147)}
 
@@ -101,6 +109,10 @@ def make_sheet(exam, path, answer_key=False, student=None):
     for i,(x,y) in enumerate(l["markers"]):
         r = 6.5 if i==0 else 4.5
         p.draw_rect(fitz.Rect(x-r,y-r,x+r,y+r),color=(0,0,0),fill=(0,0,0),width=0)
+    for x,y in l["side_marks"]:
+        p.draw_rect(fitz.Rect(x-2,y-2,x+2,y+2),color=(0,0,0),fill=(0,0,0),width=0)
+    for i,(x,y) in enumerate(l["calibration"]):
+        p.draw_rect(fitz.Rect(x-3,y-3,x+3,y+3),color=(0,0,0),fill=(0,0,0) if i==0 else (1,1,1),width=.4)
     txt(p,32,35,exam["title"][:36],15)
     txt(p,32,49,f'{exam["date"]}   {exam["subject"][:30]}',9)
     for section, box in zip(l["sections"]+["合計"],l["boxes"]):
@@ -131,7 +143,7 @@ def make_sheet(exam, path, answer_key=False, student=None):
     doc.close()
 
 
-def render(page, dpi=240):
+def render(page, dpi=DPI):
     pix = page.get_pixmap(dpi=dpi,colorspace=fitz.csGRAY,alpha=False)
     return np.frombuffer(pix.samples,dtype=np.uint8).reshape(pix.height,pix.width).copy()
 
@@ -165,7 +177,7 @@ def find_markers(img,l):
     return np.float32(found)
 
 
-def normalize(img,exam,dpi=240):
+def normalize(img,exam,dpi=DPI):
     l = layout(exam)
     s=dpi/72
     target=np.float32([(x*s,y*s) for x,y in l["markers"]])
@@ -180,49 +192,46 @@ def normalize(img,exam,dpi=240):
             x,y=l["code"]
             actual=[int(np.mean(normalized[round((y+1)*s):round((y+4)*s),round((x+j*5+1)*s):round((x+j*5+3)*s)])<130) for j in range(24)]
             if actual==fingerprint(exam):
+                normalized=precision.local_registration(normalized,l,dpi)
+                precision.calibration(normalized,l,dpi)
                 return normalized
         except (ValueError,cv2.error):
             continue
     raise ValueError("位置補正または用紙ID照合に失敗しました。試験設定・用紙・向きを確認してください。")
 
 
-def density(img,b,dpi=240):
-    s=dpi/72
-    x,y,rx,ry=[v*s for v in b]
-    x0,x1=max(0,int(x-rx)),min(img.shape[1],int(x+rx+1))
-    y0,y1=max(0,int(y-ry)),min(img.shape[0],int(y+ry+1))
-    yy,xx=np.ogrid[y0:y1,x0:x1]
-    mask=((xx-x)/(rx*.7))**2+((yy-y)/(ry*.7))**2<=1
-    values=img[y0:y1,x0:x1][mask]
-    return float(np.mean(values<155)) if len(values) else 0.0
-
-
-def read_marks(img,bubbles,threshold=.48):
-    values=[density(img,b) for b in bubbles]
-    selected=[i for i,v in enumerate(values) if v>=threshold]
-    uncertain=any(.16<=v<threshold for v in values)
+def read_marks(img,bubbles,threshold=None):
+    # Legacy public helper retained; fixed threshold is intentionally unused.
+    black=float(np.percentile(img,1))
+    white=float(np.percentile(img,90))
+    if white-black<90:
+        black=0
+    selected,uncertain,_=precision.read_group(img,bubbles,black,white)
     return selected,uncertain
 
 
 def recognize(img,exam,roster=None):
     l=layout(exam)
-    ident=[]; flags=[]
+    black,white=precision.calibration(img,l)
+    ident=[]; flags=[]; reviews=[]
     for i,row in enumerate(l["ids"]):
-        marks,uncertain=read_marks(img,row)
+        marks,uncertain,evidence=precision.read_group(img,row,black,white)
         ident.append(str(marks[0]) if len(marks)==1 else "?")
         if len(marks)!=1 or uncertain:
             flags.append(f"番号欄 {i+1}")
+            reviews.append({"kind":"id","index":i,"evidence":evidence,"selected":marks})
     student="".join(ident)
     if student[0]=="0" or student[-2:]=="00":
         flags.append("学年・出席番号の範囲")
     answers=[]
     for i,(q,a) in enumerate(zip(exam["questions"],l["questions"])):
-        marks,uncertain=read_marks(img,a["bubbles"])
+        marks,uncertain,evidence=precision.read_group(img,a["bubbles"],black,white)
         answers.append([str(j+1) for j in marks])
         if uncertain or len(marks)>q["required"]:
             flags.append(f"第{i+1}問")
+            reviews.append({"kind":"question","index":i,"evidence":evidence,"selected":marks})
     return {"id":student,"name":(roster or {}).get(student,""),"answers":answers,
-            "flags":flags,"approved":not flags}
+            "flags":flags,"reviews":reviews,"approved":not flags}
 
 
 def totals(exam,result):
